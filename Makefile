@@ -3,15 +3,22 @@
 
 CXX      := clang++
 WARN     := -Wall -Wextra -Werror -Wunreachable-code -Wshadow
-BASE     := -std=c++20 $(WARN) -Iinclude -MMD -MP
+BASE     := -std=c++20 $(WARN) -Iinclude -MMD -MP -pthread
 
 MODE ?= debug
 ifeq ($(MODE),release)
   CXXFLAGS := $(BASE) -O2 -DNDEBUG
-  LDFLAGS  :=
-else
+  LDFLAGS  := -pthread
+else ifeq ($(MODE),debug)
+  # AddressSanitizer + UBSan: memory errors and undefined behaviour
   CXXFLAGS := $(BASE) -O2 -g3 -fsanitize=address,undefined -D_GLIBCXX_ASSERTIONS
-  LDFLAGS  := -fsanitize=address,undefined
+  LDFLAGS  := -pthread -fsanitize=address,undefined
+else ifeq ($(MODE),tsan)
+  # ThreadSanitizer: data races. It can't be combined with ASan, so it gets its own mode
+  CXXFLAGS := $(BASE) -O1 -g3 -fsanitize=thread -D_GLIBCXX_ASSERTIONS
+  LDFLAGS  := -pthread -fsanitize=thread
+else
+  $(error Unknown MODE '$(MODE)'. Use debug, release or tsan)
 endif
 
 ifeq ($(MODE),release)
@@ -30,7 +37,16 @@ APP      := $(BUILD_DIR)/engine
 TEST_SRC := $(wildcard tests/*.cpp)
 TEST_BIN := $(TEST_SRC:tests/%.cpp=$(BUILD_DIR)/tests/%)
 
-.PHONY: all run test clean
+FORMAT_SRC := $(wildcard include/*.hpp src/*.cpp tests/*.cpp)
+
+.PHONY: all run test clean format format-check 
+
+format: 
+	clang-format -i $(FORMAT_SRC)
+  
+format-check:
+	clang-format --dry-run --Werror $(FORMAT_SRC)
+
 all: $(APP)
 
 $(APP): $(OBJ)
@@ -62,4 +78,5 @@ clean:
 # make run to build and run 
 # make test builds and runs every test
 # make MODE=release builds an optimised version without sanitizers
+# make test MODE=tsan builds and runs the tests under ThreadSanitizer (build/tsan)
 # make clean wipes it all
